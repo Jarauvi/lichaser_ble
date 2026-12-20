@@ -16,33 +16,33 @@ PLATFORMS: list[Platform] = [Platform.LIGHT]
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Lichaser BLE from a config entry."""
     mac = entry.data["mac"]
-    
-    # 1. Initialize the Bluetooth handler
+
     client = LichaserBluetooth(hass, mac, entry)
 
-    client.load_effects()
+    # File I/O must not block the event loop
+    await hass.async_add_executor_job(client.load_effects)
 
-    # 2. Verify device availability
     try:
-        await client.async_update() 
+        await client.async_update()
     except Exception as err:
         raise ConfigEntryNotReady(
             f"Could not connect to Lichaser device at {mac}: {err}"
         ) from err
 
-    # 3. Store the client for platform use
     entry.runtime_data = client
 
-    # 4. Forward the setup to the light platform
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Unload a config entry."""
-    # Unload platforms (light, etc.) and return the status
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    """Unload a config entry and release the Bluetooth connection."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    client = getattr(entry, "runtime_data", None)
+    if unloaded and client is not None:
+        await client.disconnect()
+    return unloaded
 
 
 async def async_migrate_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> bool:

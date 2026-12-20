@@ -12,7 +12,11 @@ from homeassistant.components.light import (
     LightEntity,
     LightEntityFeature,
 )
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.storage import Store
 from homeassistant.util.color import color_hs_to_RGB, color_RGB_to_hs
@@ -21,7 +25,13 @@ from .const import DOMAIN, CONF_NAME
 
 _LOGGER = logging.getLogger(__name__)
 
-async def async_setup_entry(hass, config_entry, async_add_entities):
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    config_entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    """Set up the Lichaser light entity from a config entry."""
     client = config_entry.runtime_data
     async_add_entities([LichaserLight(client)])
 
@@ -159,16 +169,23 @@ class LichaserLight(LightEntity, RestoreEntity):
 
         # 4. If the light was ON, trigger a background sync to the hardware
         if is_on:
-            self.hass.async_create_task(
-                self._bt.update_state(
-                    r=rgb[0],
-                    g=rgb[1],
-                    b=rgb[2],
-                    br=br,
-                    eff=eff,
-                    turn_on=True,
-                )
+            self.hass.async_create_task(self._async_sync_restored_state(rgb, br, eff))
+
+    async def _async_sync_restored_state(
+        self, rgb: tuple[int, int, int], br: int, eff: str
+    ) -> None:
+        """Sync restored state to the device in the background."""
+        try:
+            await self._bt.update_state(
+                r=rgb[0],
+                g=rgb[1],
+                b=rgb[2],
+                br=br,
+                eff=eff,
+                turn_on=True,
             )
+        except Exception as err:
+            _LOGGER.warning("Could not sync restored state to %s: %s", self._bt.mac, err)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the light on."""
@@ -184,7 +201,12 @@ class LichaserLight(LightEntity, RestoreEntity):
         # so it keeps the current memory values.
         r, g, b = rgb if rgb is not None else (None, None, None)
 
-        await self._bt.update_state(r=r, g=g, b=b, br=br, eff=eff, turn_on=True)
+        try:
+            await self._bt.update_state(r=r, g=g, b=b, br=br, eff=eff, turn_on=True)
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not communicate with Lichaser device {self._bt.mac}"
+            ) from err
 
         # Sync attributes
         self._attr_is_on = True
@@ -198,15 +220,19 @@ class LichaserLight(LightEntity, RestoreEntity):
 
         await self._async_save_state()
 
-        _LOGGER.info("Sending values: %s, %s, %s", r, g, b)
+        _LOGGER.debug("Sending values: %s, %s, %s", r, g, b)
         self.async_write_ha_state()
 
-    async def async_turn_off(self, **kwargs):
+    async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the light off."""
-        # 1. Tell bluetooth to go to 'Off' state (which sends brightness 0)
-        await self._bt.update_state(turn_on=False)
+        try:
+            await self._bt.update_state(turn_on=False)
+        except Exception as err:
+            raise HomeAssistantError(
+                f"Could not communicate with Lichaser device {self._bt.mac}"
+            ) from err
 
-        # 2. Update local state
+        # Update local state
         self._attr_is_on = False
 
         await self._async_save_state()

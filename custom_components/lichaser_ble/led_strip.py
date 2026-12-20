@@ -234,7 +234,7 @@ class LedStrip:
         packet = bytearray([0x00, sequence])
         packet.extend(bytearray.fromhex(self.header_prefix))
 
-        # 1. Provide safe fallbacks for internal values
+        # Fall back to safe values if any internal value is None
         r = self.r if self.r is not None else 255
         g = self.g if self.g is not None else 255
         b = self.b if self.b is not None else 255
@@ -251,12 +251,7 @@ class LedStrip:
                 h, s = self.rgb_to_custom_hsv(pr, pg, pb)
                 packet.extend(bytearray([0xa1, h, s, v]))
         else:
-            # 2. Use the local safe R, G, B values for the HSV conversion
             h, s = self.rgb_to_custom_hsv(r, g, b)
-
-            # 3. Use the local safe 'br' value for the brightness math
-            # This prevents the: TypeError: '>' not supported between 'NoneType' and 'int'
-            v = int((br / 255.0) * (100 - 12) + 12) if br > 0 else 0
 
             for _ in range(self.num_segments):
                 packet.extend(bytearray([0xa1, h, s, v]))
